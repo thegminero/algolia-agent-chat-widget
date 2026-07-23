@@ -5,6 +5,27 @@ against the Agent Studio completions API. Not official docs — verify against
 current Algolia documentation, but these are the things that actually bit us
 in practice.
 
+## 0. There is only one "index" that matters, and it's not client config
+
+Easy point of confusion when building this: **the widget itself never needs
+to know a product index name.** The index the agent searches lives entirely
+in the `algolia_search_index` tool configuration inside Agent Studio (which
+index, which searchable/retrievable attributes, any tool-level filters). It
+is not something the client app configures, sends in the request, or reads
+from an env var — Agent Studio already knows it once the tool is set up on
+that agent.
+
+The only reason a browser app might *look* like it needs an index name is if
+it also wants to do its own direct Algolia search for something unrelated to
+the agent (e.g. to fetch "the product on the current page" so it can be
+summarized into the chat context). That's a separate concern from the agent
+integration — and in this reference implementation we deliberately avoid it
+entirely by having the host page hand the widget the product data it
+already has (`context.product`) instead of having the widget do its own
+lookup. If you find yourself adding an index-name env var to a chat widget
+like this, it's worth asking whether the host page could just pass the data
+it already has instead.
+
 ## 1. Endpoint & auth
 
 ```
@@ -78,10 +99,13 @@ widget does **not** issue its own search for this. This means:
   token usage on every message where it's included — we gate it behind a
   visible on/off toggle in the UI so it's not silently doubling payload
   size on every turn once the user has moved past the intro question.
-- We deliberately fetch the product context via a normal Algolia search
-  call (`objectID:<id>` filter) from the client rather than trusting
-  anything passed in via the route/URL, since a malicious or stale URL
-  shouldn't be able to inject arbitrary text into the agent context.
+- The product object itself comes in as a prop (`context.product`) from
+  whatever page-level data the host app already fetched to render the page
+  — the widget does not re-fetch it via its own Algolia search call. This
+  avoids a whole class of duplicate-config problems (see section 0) and
+  means the "product context" text is only ever built from real,
+  already-rendered product data, not from anything a URL/route param could
+  directly inject.
 
 ## 6. UI/response handling quirks
 

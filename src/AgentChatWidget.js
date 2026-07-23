@@ -1,12 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChatCircle, PaperPlaneTilt, Robot, X, Star, Check } from '@phosphor-icons/react';
-import {
-  searchClient,
-  ALGOLIA_APP_ID,
-  ALGOLIA_SEARCH_API_KEY,
-  ALGOLIA_AGENT_ID,
-  ALGOLIA_PRODUCT_INDEX,
-} from './algoliaClient';
+import { ALGOLIA_APP_ID, ALGOLIA_SEARCH_API_KEY, ALGOLIA_AGENT_ID } from './algoliaClient';
 
 /* ============================================================================
  * Algolia Agent Studio — Chat Widget
@@ -15,16 +9,20 @@ import {
  * widget backed by Algolia Agent Studio (https://www.algolia.com/products/agent-studio).
  *
  * What it does:
- *  1. Detects "page context" (product / search / category / default) so the
- *     assistant can greet the shopper with something relevant.
- *  2. Optionally fetches the current product from Algolia and injects a
- *     structured summary of it into the user's message, so the agent can
- *     answer questions ("does this pair well with fish?") without the
- *     backend needing extra plumbing.
+ *  1. Accepts a "page context" (product / search / category / default) from
+ *     the host app, computed from its own routing/data, so the assistant can
+ *     greet the shopper with something relevant.
+ *  2. When on a product page, takes the product data the host app *already
+ *     has loaded* (passed in via `context.product`) and injects a structured
+ *     summary of it into the user's message, so the agent can answer
+ *     questions ("does this pair well with fish?") without the backend
+ *     needing extra plumbing. Note: this widget never queries Algolia
+ *     directly itself — see NOTES.md section 1 for why.
  *  3. Calls the Agent Studio completions endpoint directly from the browser
  *     with a search-only API key.
  *  4. Renders the agent's text reply plus any product hits the agent
- *     returned via its `algolia_search_index` tool call.
+ *     returned via its own `algolia_search_index` tool call (configured in
+ *     Agent Studio, not by this widget).
  *
  * See NOTES.md at the repo root for integration gotchas discovered while
  * building this (response-shape quirks, required key permissions, etc).
@@ -87,7 +85,8 @@ const getWelcomeMessage = (context, language) => {
 
   const langMessages = messages[language] || messages.en;
 
-  if (context.type === 'product' && context.label) return langMessages.product(context.label);
+  const productName = context.product?.name || context.label;
+  if (context.type === 'product' && productName) return langMessages.product(productName);
   if (context.type === 'search') return langMessages.search(context.query);
   if (context.type === 'category' && context.label) return langMessages.category(context.label);
   return langMessages.default;
@@ -202,9 +201,12 @@ const ProductCard = ({ product, onNavigate }) => {
  * AgentChatWidget
  *
  * @param {object} props
- * @param {{type: string, label?: string, query?: string, productId?: string}} props.context
+ * @param {{type: string, label?: string, query?: string, product?: object}} props.context
  *   Page context describing what the shopper is currently looking at. Build
- *   this from your own router (see App.js `usePageContext` for an example).
+ *   this from your own router + data layer (see App.js / usePageContext.js
+ *   for an example). When `type === 'product'`, pass the product record
+ *   your page already fetched/rendered as `context.product` — the widget
+ *   does not fetch it itself.
  * @param {(product: object) => void} [props.onNavigateToProduct]
  *   Called when the shopper clicks a recommended product card.
  */
@@ -214,7 +216,6 @@ export const AgentChatWidget = ({ context = { type: 'default' }, onNavigateToPro
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [language, setLanguage] = useState('en');
-  const [productData, setProductData] = useState(null);
   const [includeProductContext, setIncludeProductContext] = useState(true);
   const messagesEndRef = useRef(null);
   const isInitializedRef = useRef(false);
@@ -223,40 +224,19 @@ export const AgentChatWidget = ({ context = { type: 'default' }, onNavigateToPro
   const requestInProgressRef = useRef(false);
   const messagesRef = useRef([]);
 
+  // Product data comes straight from the host app via `context.product` —
+  // no separate Algolia lookup here (see module docblock above / NOTES.md).
+  const productData = context.type === 'product' ? context.product : null;
+
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
 
-  // Fetch structured product data whenever we land on a product context.
-  // This is what gets summarized and injected into the user's message below.
+  // Re-enable the "include product context" toggle whenever a new product
+  // shows up (e.g. navigating from one product page to another).
   useEffect(() => {
-    if (context.type !== 'product' || !context.productId) {
-      setProductData(null);
-      return;
-    }
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await searchClient.search([
-          {
-            indexName: ALGOLIA_PRODUCT_INDEX,
-            params: { filters: `objectID:${context.productId}`, hitsPerPage: 1 },
-          },
-        ]);
-        if (!cancelled && response.results[0].hits.length > 0) {
-          setProductData(response.results[0].hits[0]);
-          setIncludeProductContext(true);
-        }
-      } catch (error) {
-        console.error('[AgentChatWidget] Error fetching product context:', error);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [context.type, context.productId]);
+    if (productData) setIncludeProductContext(true);
+  }, [productData]);
 
   // Initialize the welcome message only once, the first time the panel opens.
   useEffect(() => {

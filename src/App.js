@@ -1,7 +1,8 @@
 import React from 'react';
-import { Routes, Route, Link, useNavigate } from 'react-router-dom';
+import { Routes, Route, Link, useNavigate, useParams } from 'react-router-dom';
 import { AgentChatWidget } from './AgentChatWidget';
 import { usePageContext } from './usePageContext';
+import { DEMO_PRODUCTS } from './demoProducts';
 
 /* ============================================================================
  * Demo shell
@@ -67,20 +68,34 @@ function CategoryPage() {
 }
 
 function ProductPage() {
+  const { productId } = useParams();
+  const product = DEMO_PRODUCTS[productId];
+
   return (
     <Page title="Product page (demo)">
-      <p>
-        Imagine a real product detail page here. The widget will try to fetch{' '}
-        <code>objectID: demo-product-1</code> from your configured product
-        index to build product context — replace with a real objectID from
-        your own index to see it in action.
-      </p>
+      {product ? (
+        <>
+          <p>
+            This stands in for a real product detail page. It already has{' '}
+            <strong>{product.name}</strong> loaded (from{' '}
+            <code>demoProducts.js</code> here — from Algolia/your API in a
+            real app) — that same object is what gets passed to{' '}
+            <code>&lt;AgentChatWidget context=&#123;&#123; type: 'product', product &#125;&#125; /&gt;</code>,
+            so the widget never needs to look anything up itself.
+          </p>
+          <p style={{ color: '#666' }}>
+            {product.brand} · ${product.price.toFixed(2)} · ⭐ {product.rating}
+          </p>
+        </>
+      ) : (
+        <p>Unknown demo product "{productId}". Try /product/demo-product-1.</p>
+      )}
     </Page>
   );
 }
 
 export default function App() {
-  const context = usePageContext();
+  const context = usePageContext(DEMO_PRODUCTS);
   const navigate = useNavigate();
 
   return (
