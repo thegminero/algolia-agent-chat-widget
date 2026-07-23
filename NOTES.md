@@ -1,0 +1,116 @@
+# Working insights — building on Algolia Agent Studio
+
+Notes gathered while building and hardening a browser-based chat widget
+against the Agent Studio completions API. Not official docs — verify against
+current Algolia documentation, but these are the things that actually bit us
+in practice.
+
+## 1. Endpoint & auth
+
+```
+POST https://<APP_ID>.algolia.net/agent-studio/1/agents/<AGENT_ID>/completions?stream=false&compatibilityMode=ai-sdk-5
+Headers:
+  X-Algolia-API-Key: <search-only key>
+  X-Algolia-Application-Id: <app id>
+```
+
+- The **agent must be Published/Active** in Agent Studio. A draft/unpublished
+  agent returns errors that aren't always obvious about the root cause —
+  check publish status first when debugging "it just doesn't work".
+- The API key needs **Agent Studio permissions** in addition to normal
+  `search` ACL. A key that only has `search` will fail with an
+  authorization error even though it works fine for regular Algolia search
+  calls.
+- Double-check the **Agent ID** in Agent Studio > your agent > Settings —
+  it's easy to confuse with the index name or application ID at a glance.
+
+## 2. Request shape
+
+- We send messages as `{ role: 'user' | 'assistant', parts: [{ text }] }`,
+  **not** `{ role, content }`. `compatibilityMode=ai-sdk-5` expects the
+  Vercel AI SDK v5 message shape (`parts` array), not the older plain
+  `content` string. If you send `content` instead of `parts`, you may get a
+  response that silently ignores conversation history.
+- The full conversation history is sent on every request — Agent Studio's
+  completions endpoint here is stateless per-call (no server-side session ID
+  in this flow). If your conversation grows very long, you'll want to trim
+  or summarize older turns client-side to control token usage/latency.
+
+## 3. Response shape is not fully stable — defend against multiple shapes
+
+In practice we've seen more than one response shape depending on API
+version / compatibility mode, so the parsing code checks, in order:
+
+1. `data.parts` (array) — the primary shape under `ai-sdk-5` mode. Look for
+   a `{ type: 'text', text }` part for the reply, and a
+   `{ type: 'tool-algolia_search_index', output: { hits } }` part for any
+   product results the agent's search tool call returned.
+2. `data.candidates[0].content` — an alternate/legacy shape.
+3. Plain `data.message` / `data.answer` / `data.response` / a raw string —
+   defensive fallbacks.
+
+**Recommendation:** keep this defensive multi-shape parsing (see
+`extractAgentResponse()` in `AgentChatWidget.js`) rather than assuming one
+fixed shape — it has changed on us before, and a hard assumption means the
+chat silently "breaks" (empty replies) instead of failing loudly.
+
+## 4. Product results come from the agent's tool call, not a separate search
+
+When the agent decides a query needs product results, it invokes its
+configured `algolia_search_index` tool itself (server-side) and the hits
+come back embedded in the completion response (`part.output.hits`) — the
+widget does **not** issue its own search for this. This means:
+
+- The **quality of returned products depends entirely on the agent's tool
+  configuration** in Agent Studio (which index, which attributes are
+  searchable/exposed to the tool, any tool-level filters). Debugging "bad"
+  product recommendations often means going back to the Agent Studio tool
+  config, not the client code.
+- We cap displayed products at 5 (`.slice(0, 5)`) purely for UI reasons —
+  the API may return more.
+
+## 5. Injecting page/product context
+
+- Rather than a separate "system message" or a backend session, we prepend
+  a plain-text `[Context: ...]\n\n` block directly onto the **last user
+  message** before sending. This worked reliably and keeps everything
+  client-side/stateless. It does mean the context block counts toward
+  token usage on every message where it's included — we gate it behind a
+  visible on/off toggle in the UI so it's not silently doubling payload
+  size on every turn once the user has moved past the intro question.
+- We deliberately fetch the product context via a normal Algolia search
+  call (`objectID:<id>` filter) from the client rather than trusting
+  anything passed in via the route/URL, since a malicious or stale URL
+  shouldn't be able to inject arbitrary text into the agent context.
+
+## 6. UI/response handling quirks
+
+- When the agent returns both prose *and* an enumerated list of products
+  (e.g. "Here are some great options: 1. ... 2. ..."), we detected this
+  scenario is very common and collapsed the redundant text list in favor of
+  the product cards (which look better and are clickable) — see the
+  paragraph-splitting logic in `MessageBubble`. Without this, replies look
+  duplicated (text list + cards showing the same products).
+- Debounce/guard against double-submits: we track `requestInProgressRef` in
+  addition to the `isLoading` state because fast double-Enter or double-click
+  could otherwise fire two completions calls before React re-renders the
+  disabled button state.
+
+## 7. Streaming
+
+This example uses `stream=false` for simplicity (one request → one JSON
+response). Agent Studio also supports `stream=true` with an SSE-style
+response for token-by-token rendering — worth adopting if perceived latency
+on longer answers becomes a UX issue; it requires switching the fetch call to
+read `response.body` as a stream and parsing incremental chunks instead of a
+single `response.json()`.
+
+## 8. Things we'd still want to test/harden before production
+
+- Rate limiting / retry behavior on 429s from the completions endpoint.
+- Server-side proxying of the request (instead of calling
+  `*.algolia.net` directly from the browser) if you want to hide the agent
+  ID or add your own rate limiting / abuse protection — the search-only key
+  is safe to expose client-side by design, but you may still want a proxy
+  for other reasons (logging, caching, moderation).
+- Content moderation / guardrails on user input before it reaches the agent.
