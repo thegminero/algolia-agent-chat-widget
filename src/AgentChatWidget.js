@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChatCircle, PaperPlaneTilt, Robot, X, Star, Check } from '@phosphor-icons/react';
-import { ALGOLIA_APP_ID, ALGOLIA_SEARCH_API_KEY, ALGOLIA_AGENT_ID } from './algoliaClient';
+import { ALGOLIA_APP_ID, ALGOLIA_SEARCH_API_KEY, ALGOLIA_AGENT_ID, ALGOLIA_PRODUCT_INDEX } from './algoliaClient';
+import { trackChatProductClick } from './algoliaInsights';
 
 /* ============================================================================
  * Algolia Agent Studio — Chat Widget
@@ -132,9 +133,15 @@ const ProductCard = ({ product, onNavigate }) => {
   const price = product.price;
   const rating = product.rating;
 
+  const handleClick = () => {
+    // Fire-and-forget: don't block navigation on the Insights call.
+    trackChatProductClick(ALGOLIA_PRODUCT_INDEX, product.objectID);
+    onNavigate?.(product);
+  };
+
   return (
     <div
-      onClick={() => onNavigate?.(product)}
+      onClick={handleClick}
       style={{
         background: '#fff',
         borderRadius: 12,

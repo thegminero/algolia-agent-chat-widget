@@ -26,6 +26,20 @@ lookup. If you find yourself adding an index-name env var to a chat widget
 like this, it's worth asking whether the host page could just pass the data
 it already has instead.
 
+**Caveat — Insights events are the one legitimate exception.** This app
+*does* have an optional `REACT_APP_ALGOLIA_PRODUCT_INDEX` (see
+`algoliaInsights.js`), used only to attribute a `click` event when a
+shopper clicks a product card the agent recommended. That's not the agent's
+config, and it's not the widget searching anything — it's just a required
+field on the Algolia Insights REST API payload (every event must declare
+which `index` its `objectIDs` belong to, for analytics aggregation). In
+practice this value should match whatever index the agent's tool is
+configured with in Agent Studio, since that's where the returned objectIDs
+actually live — but the *reason* the client needs it is Insights
+attribution, not search. This is a subtle enough distinction that it's
+worth calling out explicitly if a teammate asks "wait, didn't we say this
+widget doesn't need an index?"
+
 ## 1. Endpoint & auth
 
 ```

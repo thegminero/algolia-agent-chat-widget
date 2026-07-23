@@ -13,6 +13,8 @@ repo are placeholders** — see [Setup](#setup) below.
   message history, and the calls to the Agent Studio completions endpoint.
 - `src/algoliaClient.js` — thin wrapper that reads Algolia/Agent Studio
   config (app ID, search key, agent ID) from environment variables.
+- `src/algoliaInsights.js` — minimal Insights client that fires a `click`
+  event when a shopper clicks a product card the agent recommended in chat.
 - `src/usePageContext.js` — example of deriving a "page context" (home /
   search / category / product) from the current route, used to greet the
   shopper contextually and to decide what product data (if any) to pass in.
@@ -45,11 +47,14 @@ repo are placeholders** — see [Setup](#setup) below.
 4. **Rendering the reply.** The response's text part is rendered as a chat
    bubble. If the agent invoked its Algolia search tool, the returned hits
    are rendered below the text as clickable product cards.
+5. **Click tracking (optional).** Clicking one of those product cards fires
+   an Algolia Insights `click` event (`src/algoliaInsights.js`) before
+   navigating, so chat-driven product clicks show up in analytics.
 
 ### A note on "the index"
 
-This widget has **no concept of a product index name at all** — there's no
-`REACT_APP_ALGOLIA_INDEX` env var, on purpose:
+This widget doesn't search Algolia itself, and mostly doesn't need to know
+any index name:
 
 - The index the **agent** searches when it decides to look up products is
   configured entirely in the **Agent Studio dashboard** (as part of the
@@ -59,8 +64,13 @@ This widget has **no concept of a product index name at all** — there's no
   prop (`context.product`) by the host app, which already has that data
   loaded to render the page in the first place. The widget doesn't fetch it
   itself.
+- The **one exception** is `REACT_APP_ALGOLIA_PRODUCT_INDEX`, which is
+  **optional** and used *only* to attribute Insights click events on
+  recommended product cards — not for searching. It should match the index
+  the agent's tool is configured with, but the widget needs it purely
+  because the Insights API requires an `index` field on every event.
 
-See `NOTES.md` section 1 for more on this distinction.
+See `NOTES.md` section 0 for the full explanation of this distinction.
 
 ## Setup
 
@@ -97,9 +107,10 @@ full list with comments:
 | `REACT_APP_ALGOLIA_APP_ID` | Your Algolia Application ID |
 | `REACT_APP_ALGOLIA_SEARCH_API_KEY` | Search-only key with Agent Studio permissions |
 | `REACT_APP_ALGOLIA_AGENT_ID` | Agent Studio agent ID (Agent Studio > your agent > Settings) |
+| `REACT_APP_ALGOLIA_PRODUCT_INDEX` | *(optional)* Index name, used only for Insights click attribution |
 
-There is intentionally no index-name variable — see
-[A note on "the index"](#a-note-on-the-index) above.
+See [A note on "the index"](#a-note-on-the-index) above for why there's
+still no index variable for searching.
 
 ## Customizing for your catalog
 
