@@ -47,30 +47,40 @@ repo are placeholders** — see [Setup](#setup) below.
 4. **Rendering the reply.** The response's text part is rendered as a chat
    bubble. If the agent invoked its Algolia search tool, the returned hits
    are rendered below the text as clickable product cards.
-5. **Click tracking (optional).** Clicking one of those product cards fires
-   an Algolia Insights `click` event (`src/algoliaInsights.js`) before
-   navigating, so chat-driven product clicks show up in analytics.
+5. **Click tracking.** Clicking one of those product cards fires an Algolia
+   Insights `click` event (`src/algoliaInsights.js`) before navigating,
+   attributed to the exact index + queryID that tool call actually used
+   (read from the response, not from config) — so chat-driven product
+   clicks show up properly in Algolia's analytics, including click-through
+   rate and position.
 
 ### A note on "the index"
 
-This widget doesn't search Algolia itself, and mostly doesn't need to know
-any index name:
+This widget has **no concept of a product index name anywhere in its
+config** — no env var, no constant. This isn't a simplification we made for
+the demo; it's a hard requirement, verified against a live agent (see
+`NOTES.md` section 0):
 
-- The index the **agent** searches when it decides to look up products is
-  configured entirely in the **Agent Studio dashboard** (as part of the
-  agent's `algolia_search_index` tool config), not by this app.
+- An Agent Studio agent's `algolia_search_index` tool can be configured
+  with **up to 10 indices**, and the agent picks whichever one fits the
+  query per request — there is no single fixed index to hardcode or put in
+  an env var, and it can change any time from the Agent Studio dashboard
+  without this app knowing or caring.
+- Even for Insights click attribution (`src/algoliaInsights.js`), where the
+  Insights API strictly requires an `index` field per event, we don't
+  configure one — we read the *actual* index used straight off the
+  completions response for that specific tool call
+  (`part.input.index`), along with its `queryID` (`part.output.queryID`)
+  for proper click-through attribution. Both are always accurate, even if
+  the agent used a different index than last time.
 - Any product data the widget needs for the **current page** (to build the
   "product context" it prepends to the user's message) is passed in as a
   prop (`context.product`) by the host app, which already has that data
   loaded to render the page in the first place. The widget doesn't fetch it
   itself.
-- The **one exception** is `REACT_APP_ALGOLIA_PRODUCT_INDEX`, which is
-  **optional** and used *only* to attribute Insights click events on
-  recommended product cards — not for searching. It should match the index
-  the agent's tool is configured with, but the widget needs it purely
-  because the Insights API requires an `index` field on every event.
 
-See `NOTES.md` section 0 for the full explanation of this distinction.
+See `NOTES.md` section 0 for the full explanation, including a real
+response payload from a live agent proving this.
 
 ## Setup
 
@@ -107,10 +117,9 @@ full list with comments:
 | `REACT_APP_ALGOLIA_APP_ID` | Your Algolia Application ID |
 | `REACT_APP_ALGOLIA_SEARCH_API_KEY` | Search-only key with Agent Studio permissions |
 | `REACT_APP_ALGOLIA_AGENT_ID` | Agent Studio agent ID (Agent Studio > your agent > Settings) |
-| `REACT_APP_ALGOLIA_PRODUCT_INDEX` | *(optional)* Index name, used only for Insights click attribution |
 
-See [A note on "the index"](#a-note-on-the-index) above for why there's
-still no index variable for searching.
+That's the whole list — see [A note on "the index"](#a-note-on-the-index)
+above for why there's no index variable, even for Insights.
 
 ## Customizing for your catalog
 

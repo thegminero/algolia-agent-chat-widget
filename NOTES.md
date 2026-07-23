@@ -5,40 +5,72 @@ against the Agent Studio completions API. Not official docs — verify against
 current Algolia documentation, but these are the things that actually bit us
 in practice.
 
-## 0. There is only one "index" that matters, and it's not client config
+## 0. There is no "index" config in this app — and that's not a simplification, it's required
 
-Easy point of confusion when building this: **the widget itself never needs
-to know a product index name.** The index the agent searches lives entirely
-in the `algolia_search_index` tool configuration inside Agent Studio (which
-index, which searchable/retrievable attributes, any tool-level filters). It
-is not something the client app configures, sends in the request, or reads
-from an env var — Agent Studio already knows it once the tool is set up on
-that agent.
+An earlier draft of this reference implementation had a
+`REACT_APP_ALGOLIA_PRODUCT_INDEX` env var. **That was wrong, not just
+unnecessary**, and it's worth explaining why in detail since it's a natural
+thing to reach for.
 
-The only reason a browser app might *look* like it needs an index name is if
-it also wants to do its own direct Algolia search for something unrelated to
-the agent (e.g. to fetch "the product on the current page" so it can be
-summarized into the chat context). That's a separate concern from the agent
-integration — and in this reference implementation we deliberately avoid it
-entirely by having the host page hand the widget the product data it
-already has (`context.product`) instead of having the widget do its own
-lookup. If you find yourself adding an index-name env var to a chat widget
-like this, it's worth asking whether the host page could just pass the data
-it already has instead.
+**The agent isn't tied to one index.** Per Algolia's docs
+([Algolia Search tool](https://www.algolia.com/doc/guides/algolia-ai/agent-studio/how-to/tools/algolia-search)),
+the `algolia_search_index` tool on an agent can be configured with **up to
+10 indices** at once, each with its own description; the agent (an LLM)
+picks whichever index fits the user's query at request time. Which
+indices are attached, and how many, is entirely an Agent Studio dashboard
+config that can change at any time — there is no single index name that's
+stable enough to hardcode or mirror in a client-side env var. If you did
+hardcode one, you'd not only have a maintenance-duplication problem (keep
+two configs in sync forever), you'd be *wrong* the moment the agent uses a
+second or third index, or the dashboard config changes and nobody updates
+the env var.
 
-**Caveat — Insights events are the one legitimate exception.** This app
-*does* have an optional `REACT_APP_ALGOLIA_PRODUCT_INDEX` (see
-`algoliaInsights.js`), used only to attribute a `click` event when a
-shopper clicks a product card the agent recommended. That's not the agent's
-config, and it's not the widget searching anything — it's just a required
-field on the Algolia Insights REST API payload (every event must declare
-which `index` its `objectIDs` belong to, for analytics aggregation). In
-practice this value should match whatever index the agent's tool is
-configured with in Agent Studio, since that's where the returned objectIDs
-actually live — but the *reason* the client needs it is Insights
-attribution, not search. This is a subtle enough distinction that it's
-worth calling out explicitly if a teammate asks "wait, didn't we say this
-widget doesn't need an index?"
+**The completions response already tells you which index was actually
+used — no config needed.** Verified directly against a live agent while
+building this (`curl` against the real `/completions` endpoint, response
+trimmed):
+
+```json
+{
+  "parts": [
+    {
+      "type": "tool-algolia_search_index",
+      "input": {
+        "index": "saq_products",
+        "query": "vin rouge",
+        "number_of_results": 3,
+        "facet_filters": [["attributes.couleur:Rouge", "..."]]
+      },
+      "output": {
+        "hits": [{ "objectID": "14790584", "name": "...", "...": "..." }],
+        "nbHits": 3,
+        "queryID": "..."
+      }
+    }
+  ]
+}
+```
+
+Every tool call carries its own `input.index` (which of the agent's
+configured indices it actually hit *this time*) and `output.queryID` (ties
+results back to that specific search, needed for proper click attribution —
+average click position, click-through rate, etc.). `extractAgentResponse()`
+in `AgentChatWidget.js` reads both straight off this response and threads
+them through to `algoliaInsights.js` when a product card is clicked. This
+is strictly more correct than a hardcoded/env-configured index would ever
+be, and requires zero app-level config.
+
+**The general lesson:** if a client app talking to an agent (or any
+LLM-orchestrated tool-use system) seems to need to know which
+index/table/datasource the agent used, check the tool-call response first
+— well-designed agent APIs surface that per-call, precisely because the
+agent (not the client) decides it dynamically.
+
+Separately, any product data the widget needs for the **current page** (to
+build the "product context" it prepends to the user's message) is passed
+in as a prop (`context.product`) by the host app, which already has that
+data loaded to render the page — the widget never issues its own product
+lookup either.
 
 ## 1. Endpoint & auth
 

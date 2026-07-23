@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChatCircle, PaperPlaneTilt, Robot, X, Star, Check } from '@phosphor-icons/react';
-import { ALGOLIA_APP_ID, ALGOLIA_SEARCH_API_KEY, ALGOLIA_AGENT_ID, ALGOLIA_PRODUCT_INDEX } from './algoliaClient';
+import { ALGOLIA_APP_ID, ALGOLIA_SEARCH_API_KEY, ALGOLIA_AGENT_ID } from './algoliaClient';
 import { trackChatProductClick } from './algoliaInsights';
 
 /* ============================================================================
@@ -124,7 +124,7 @@ function buildProductContextText(product, language) {
 // Small product card used to render hits the agent's search tool returned.
 // CUSTOMIZE: field names / layout to match your catalog + design system.
 // ---------------------------------------------------------------------------
-const ProductCard = ({ product, onNavigate }) => {
+const ProductCard = ({ product, onNavigate, searchIndex, queryID, position }) => {
   const imageUrl = product.image
     ? product.image.startsWith('http')
       ? product.image
@@ -135,7 +135,9 @@ const ProductCard = ({ product, onNavigate }) => {
 
   const handleClick = () => {
     // Fire-and-forget: don't block navigation on the Insights call.
-    trackChatProductClick(ALGOLIA_PRODUCT_INDEX, product.objectID);
+    // index/queryID come from the tool call's own response (see
+    // extractAgentResponse), never from app config — see NOTES.md section 0.
+    trackChatProductClick({ index: searchIndex, objectID: product.objectID, queryID, position });
     onNavigate?.(product);
   };
 
@@ -334,7 +336,7 @@ export const AgentChatWidget = ({ context = { type: 'default' }, onNavigateToPro
       }
 
       const data = await response.json();
-      const { text: assistantContent, products } = extractAgentResponse(data, language);
+      const { text: assistantContent, products, searchIndex, queryID } = extractAgentResponse(data, language);
 
       setMessages((prev) => [
         ...prev,
@@ -343,6 +345,10 @@ export const AgentChatWidget = ({ context = { type: 'default' }, onNavigateToPro
           role: 'assistant',
           content: assistantContent,
           products: products.length > 0 ? products : undefined,
+          // Carried along purely so a product-card click can be attributed
+          // to the search that produced it (see algoliaInsights.js).
+          searchIndex,
+          queryID,
           timestamp: new Date(),
         },
       ]);
@@ -601,10 +607,19 @@ export const AgentChatWidget = ({ context = { type: 'default' }, onNavigateToPro
 // ---------------------------------------------------------------------------
 // Response parsing — see NOTES.md for details on why several shapes are
 // handled here (the API has returned different shapes across versions/modes).
+//
+// Verified against a live agent (see NOTES.md section 0): each
+// `tool-algolia_search_index` part's `input.index` is the actual index that
+// specific call hit (an agent can be configured with several — it's not a
+// single fixed value), and `output.queryID` ties it to that search for
+// proper Insights click attribution. Both are read straight off the
+// response; nothing about the index is ever configured client-side.
 // ---------------------------------------------------------------------------
 function extractAgentResponse(data, language) {
   let text = '';
   let products = [];
+  let searchIndex;
+  let queryID;
 
   if (data.parts && Array.isArray(data.parts)) {
     const textPart = data.parts.find((part) => part.type === 'text' && part.text);
@@ -613,7 +628,11 @@ function extractAgentResponse(data, language) {
     const toolCallPart = data.parts.find(
       (part) => part.type === 'tool-algolia_search_index' && part.output && part.output.hits
     );
-    if (toolCallPart) products = toolCallPart.output.hits.slice(0, 5);
+    if (toolCallPart) {
+      products = toolCallPart.output.hits.slice(0, 5);
+      searchIndex = toolCallPart.input?.index;
+      queryID = toolCallPart.output?.queryID;
+    }
   } else if (data.candidates?.[0]?.content) {
     const content = data.candidates[0].content;
     if (Array.isArray(content.parts)) {
@@ -641,7 +660,7 @@ function extractAgentResponse(data, language) {
     text = fallback[language] || fallback.en;
   }
 
-  return { text, products };
+  return { text, products, searchIndex, queryID };
 }
 
 function MessageBubble({ message, onNavigateToProduct }) {
@@ -693,8 +712,15 @@ function MessageBubble({ message, onNavigateToProduct }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: BRAND_COLOR_FROM, paddingLeft: 4 }}>Recommended products:</div>
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              {message.products.map((product) => (
-                <ProductCard key={product.objectID} product={product} onNavigate={onNavigateToProduct} />
+              {message.products.map((product, i) => (
+                <ProductCard
+                  key={product.objectID}
+                  product={product}
+                  onNavigate={onNavigateToProduct}
+                  searchIndex={message.searchIndex}
+                  queryID={message.queryID}
+                  position={i + 1}
+                />
               ))}
             </div>
           </div>
